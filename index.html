@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Networking Hunt Check-In</title>
+  <style>
+    :root { --navy:#1F3A5F; --light:#E8EEF5; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: Arial, Helvetica, sans-serif; background:#F5F7FA; color:#1A1A1A; }
+    header { background:var(--navy); color:#fff; padding:18px 16px; text-align:center; }
+    header h1 { margin:0; font-size:22px; }
+    main { max-width:480px; margin:0 auto; padding:20px 16px 40px; }
+    .card { background:#fff; border-radius:14px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,.08); }
+    label { display:block; font-weight:bold; margin:14px 0 6px; }
+    input[type=text] { width:100%; font-size:18px; padding:12px; border:1px solid #BFC8D3; border-radius:10px; }
+    .rooms { display:grid; gap:8px; }
+    .room { font-size:17px; padding:12px; border:2px solid #BFC8D3; border-radius:10px; background:#fff; text-align:left; cursor:pointer; }
+    .room.sel { border-color:var(--navy); background:var(--light); font-weight:bold; }
+    button.go { width:100%; margin-top:18px; font-size:19px; padding:14px; border:0; border-radius:10px; background:var(--navy); color:#fff; font-weight:bold; cursor:pointer; }
+    button.go:disabled { opacity:.6; }
+    .err { color:#C62828; margin-top:12px; min-height:20px; }
+    .result { text-align:center; border-radius:16px; padding:28px 16px; }
+    .result .hi { font-size:18px; margin:0 0 8px; }
+    .result .num { font-size:88px; font-weight:bold; line-height:1; margin:4px 0; }
+    .result .color { font-size:28px; font-weight:bold; margin:4px 0 14px; }
+    .result .home { font-size:20px; background:rgba(255,255,255,.9); color:#1A1A1A; border-radius:10px; padding:12px; margin-top:10px; }
+    .note { text-align:center; color:#555; font-size:14px; margin-top:16px; }
+    .again { display:block; width:100%; margin-top:14px; font-size:16px; padding:12px; border:2px solid var(--navy); border-radius:10px; background:#fff; color:var(--navy); font-weight:bold; cursor:pointer; }
+    .hidden { display:none; }
+    .loading { text-align:center; color:#555; font-size:17px; padding:30px 0; }
+  </style>
+</head>
+<body>
+  <header><h1 id="title">Networking Hunt</h1></header>
+  <main>
+    <div id="loading" class="card loading">Loading…</div>
+    <div id="closed" class="card hidden"><p style="font-size:18px;text-align:center">Check-in is closed right now. Please ask an instructor.</p></div>
+    <div id="form" class="card hidden">
+      <label for="name">Your name</label>
+      <input id="name" type="text" autocomplete="name" placeholder="First and last name" maxlength="80">
+      <label>Your classroom</label>
+      <div class="rooms" id="rooms"></div>
+      <button id="go" class="go">Get my team</button>
+      <div id="err" class="err"></div>
+    </div>
+    <div id="out" class="hidden"></div>
+  </main>
+  <script>
+    // Your Apps Script web app link (the one ending in /exec).
+    var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxEa3wR6ujkafIMBwVSOfE6mEwcx5R4AeOGBNhEHiXZX6NGJNQIdnACj1StfH5FlwXlFA/exec';
+
+    var KEY = null, room = null;
+    function $(id) { return document.getElementById(id); }
+    function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+    function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+
+    function call(params) {
+      var q = Object.keys(params).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+      return fetch(SCRIPT_URL + '?' + q + '&t=' + Date.now(), { credentials: 'omit', redirect: 'follow' })
+        .then(function (r) { if (!r.ok) throw new Error('net'); return r.json(); })
+        .then(function (d) { if (!d.ok) { var e = new Error(d.error || 'Something went wrong.'); e.server = true; throw e; } return d; });
+    }
+
+    function show(r) {
+      if (KEY) store(KEY, r);
+      $('out').innerHTML =
+        '<div class="result" style="background:' + esc(r.hex) + ';color:' + esc(r.text) + '">' +
+          '<p class="hi">' + esc(r.name) + ', you are on</p>' +
+          '<div class="num">Team ' + esc(r.team) + '</div>' +
+          '<div class="color">' + esc(r.color) + '</div>' +
+          '<div class="home">Go to your home base:<br><b>' + esc(r.home) + '</b><br>Look for your team’s flag.</div>' +
+        '</div>' +
+        '<p class="note">' + (r.existing ? 'You were already checked in, so this is your same team. ' : '') + 'Keep this screen to show your instructor.</p>' +
+        '<button type="button" class="again" id="again">Check in someone else on this phone</button>';
+      $('out').classList.remove('hidden');
+      $('form').classList.add('hidden');
+      $('again').addEventListener('click', reset);
+      window.scrollTo(0, 0);
+    }
+
+    function reset() {
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      $('out').classList.add('hidden');
+      $('form').classList.remove('hidden');
+      $('name').value = ''; $('err').textContent = '';
+      var rs = document.querySelectorAll('.room');
+      for (var i = 0; i < rs.length; i++) rs[i].classList.remove('sel');
+      room = null;
+      $('go').disabled = false; $('go').textContent = 'Get my team';
+      window.scrollTo(0, 0);
+    }
+
+    function fail(e) {
+      $('go').disabled = false; $('go').textContent = 'Get my team';
+      $('err').textContent = (e && e.server) ? e.message : 'Couldn’t reach check-in. Check your connection and tap the button again.';
+    }
+
+    function build(cfg) {
+      $('title').textContent = cfg.title; document.title = cfg.title;
+      KEY = 'huntTeam:' + cfg.session;
+      $('loading').classList.add('hidden');
+      var saved = load(KEY);
+      if (!cfg.accepting && !saved) { $('closed').classList.remove('hidden'); return; }
+      var box = $('rooms');
+      cfg.classrooms.forEach(function (c) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'room'; b.textContent = c;
+        b.addEventListener('click', function () {
+          var rs = document.querySelectorAll('.room');
+          for (var i = 0; i < rs.length; i++) rs[i].classList.remove('sel');
+          b.classList.add('sel'); room = c;
+        });
+        box.appendChild(b);
+      });
+      $('form').classList.remove('hidden');
+      if (saved) show(saved);
+    }
+
+    $('go').addEventListener('click', function () {
+      var name = $('name').value.trim();
+      $('err').textContent = '';
+      if (!name) { fail({ server: true, message: 'Please enter your name.' }); return; }
+      if (!room) { fail({ server: true, message: 'Please choose your classroom.' }); return; }
+      $('go').disabled = true; $('go').textContent = 'Assigning…';
+      call({ api: 'checkin', name: name, classroom: room }).then(show, fail);
+    });
+
+    function start(tries) {
+      call({ api: 'config' }).then(build, function () {
+        if (tries < 2) { setTimeout(function () { start(tries + 1); }, 1500); return; }
+        $('loading').innerHTML = 'Couldn’t load check-in. Check your connection, then <a href="">try again</a>.';
+      });
+    }
+    start(0);
+  </script>
+</body>
+</html>
